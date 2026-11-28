@@ -1,4 +1,4 @@
-# Retail Executive BI Dashboard
+# Saudi Retail Spending Executive BI Dashboard
 
 My Assignment 3 for Business Intelligence & Data Mining: an interactive executive dashboard built with Streamlit and Plotly.
 
@@ -9,37 +9,38 @@ My Assignment 3 for Business Intelligence & Data Mining: an interactive executiv
 ## What it does
 I wanted one page a manager could open and understand in 30 seconds.
 
-- **4 sidebar filters:** date range, country, product group, customer type. If the filters match nothing, the app shows a warning instead of crashing.
-- **5 KPI cards** with deltas against the previous period of the same length: net revenue, orders, active customers, average order value and return rate (with a 4% target).
-- **4 interactive Plotly charts:** monthly revenue trend, top countries comparison, orders vs average order value with an OLS trendline (relationship), and a country > product group sunburst (drilldown).
-- **Automated insight box** that names the top country and product group, and raises a warning when the return rate goes above target.
-- **Country scorecard** table with progress bars.
+- **4 sidebar filters:** week range, sector group, sector, quarter. If the filters match nothing, the app shows a warning instead of crashing.
+- **5 KPI cards:** total sales, transactions, average ticket and average weekly sales with deltas against the previous period of the same length, plus year-on-year growth with a 10% target.
+- **4 interactive Plotly charts:** monthly sales trend by sector group, top sectors comparison, transactions vs average ticket with an OLS trendline (relationship), and a sector group > sector sunburst (drilldown).
+- **Automated insight box** that names the top sector and sector group, and raises a warning when year-on-year growth is below the target.
+- **Sector scorecard** table with progress bars.
 - **Download button** for the filtered data as CSV.
 
 ## Data
-I used the **Online Retail II** dataset from the UCI Machine Learning Repository: real transactions of a UK-based online gift shop between December 2009 and December 2011, mostly sold to wholesalers.
+I used the weekly **Point of Sale Transactions by Sector and City** data from the Saudi Central Bank (SAMA), published on the KAPSARC open data portal. It is real card-terminal (POS) spending across Saudi Arabia, from May 2020 to July 2025.
 
-- Source: https://archive.ics.uci.edu/dataset/502/online+retail+ii
-- Licence: Creative Commons Attribution 4.0 (CC BY 4.0)
-- Citation: Chen, D. (2012). Online Retail II [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D
+- Provider: Saudi Central Bank (SAMA), via KAPSARC Data Portal
+- Source: https://data.kapsarc.org/explore/dataset/point-of-sale-transactions-by-sector-and-city/
+- Licence: Public Domain, as stated on the dataset page
+- Original SAMA page: http://www.sama.gov.sa/en-US/Indices/Pages/POS.aspx
 
-I couldn't find an open Egyptian retail dataset, so I used this one. Revenue is in British pounds (£).
+I wanted something different from the usual Kaggle retail files, and I couldn't find an open Egyptian retail dataset, so I used this Saudi one.
 
 What I did to clean it (`scripts/prepare_data.py`):
-1. Combined the two Excel sheets and dropped duplicate lines.
-2. Removed non-product rows (postage, bank charges, manual adjustments) and rows with price <= 0.
-3. Marked invoices starting with "C" as returns.
-4. The dataset has no category column, so I made 5 simple **product groups from keywords** in the product description (anything else is "Other"). These groups are my own simplification, not part of the original data.
-5. Grouped to one row per invoice and product group so the file is ~14 MB and fits on GitHub.
+1. The file has four measures in one column, so I kept the two absolute ones (value in thousand SAR and number of transactions in thousands) and dropped the "Change %" rows.
+2. In the raw file the sector rows and the city rows are never crossed (sector rows are national, city rows only have the total). I used the sector rows because they give a long history.
+3. Removed the "Total" rows so nothing is counted twice, and pivoted to one row per week and sector (4,590 rows, 17 sectors, 270 weeks).
+4. Converted to SAR billions and millions of transactions.
+5. The data has no category above sector, so I made 4 **sector groups** myself (Essentials, Dining & Leisure, Home & Electronics, Other). These groups are my own simplification, not part of the original data.
 
 ## Project structure
 ```
-app.py                    main dashboard
-data/online_retail_clean.csv   cleaned data (loaded with a relative path + @st.cache_data)
-scripts/prepare_data.py   how I cleaned the raw Excel file
-.streamlit/config.toml    custom green theme
+app.py                     main dashboard
+data/sama_pos_clean.csv    cleaned data (loaded with a relative path + @st.cache_data)
+scripts/prepare_data.py    how I cleaned the raw file
+.streamlit/config.toml     custom green theme
 requirements.txt
-docs/                     screenshots
+docs/                      screenshots
 ```
 
 ## Run it locally
@@ -51,9 +52,10 @@ streamlit run app.py
 ```
 
 ## Findings
-- The UK is about 85% of sales in the last 12 months, so the other countries look tiny next to it. I excluded the UK from the scatter plot for that reason.
-- Return rate is around 4.8%, a bit above my 4% target, and most returned value is in gifts, cards and party items.
-- Revenue peaks every November before Christmas. The last month in the data (December 2011) is incomplete, which is why the trend drops at the end.
+- Sales over the last 12 months in the data are about SAR 698 billion, up about 9% on the year before, just under my 10% target.
+- Average ticket is only about SAR 63 and went down while the number of transactions went up, so people are paying by card for smaller purchases.
+- "Other" is the biggest line but it is a catch-all, so the insight box skips it. Beverage and Food and Restaurants & Cafés are the biggest named sectors.
+- The last month (July 2025) has only one week of data, which is why the trend line drops at the end.
 
 ## Limitations
-The data has no cost or profit column, so I used revenue and return rate instead of margin. Product groups come from keywords, so some items may sit in the wrong group.
+This is aggregated data per week and sector, not individual invoices, so there are no customers or products. I used transactions and average ticket instead. It only covers card payments at POS terminals, so cash is missing. The data has no cost or profit column.
