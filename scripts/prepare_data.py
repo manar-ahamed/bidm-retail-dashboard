@@ -1,61 +1,69 @@
-"""Cleans the UCI Online Retail II dataset and shrinks it so it fits on GitHub.
+"""Cleans the SAMA weekly point-of-sale (POS) data and turns it into one tidy table.
 
-Raw file (not committed, ~45 MB): online_retail_II.xlsx from
-https://archive.ics.uci.edu/dataset/502/online+retail+ii
-Usage: python scripts/prepare_data.py path/to/online_retail_II.xlsx
+Raw file (not committed): Point of Sale Transactions by Sector and City, published by the
+Saudi Central Bank (SAMA) on the KAPSARC open data portal:
+https://data.kapsarc.org/explore/dataset/point-of-sale-transactions-by-sector-and-city/
+
+Usage:
+    python scripts/prepare_data.py                      # downloads the csv for you
+    python scripts/prepare_data.py raw/sama_pos.csv     # or use a file you already have
 """
 import sys
+import urllib.request
 from pathlib import Path
+
 import pandas as pd
 
-src = sys.argv[1]
-sheets = pd.read_excel(src, sheet_name=None)
-df = pd.concat(sheets.values(), ignore_index=True)
+URL = ("https://data.kapsarc.org/api/explore/v2.1/catalog/datasets/"
+       "point-of-sale-transactions-by-sector-and-city/exports/csv?delimiter=%2C")
 
-# the two sheets overlap in December 2010, so I drop exact duplicate lines
-df = df.drop_duplicates()
-df = df.rename(columns={"Customer ID": "Customer_ID", "InvoiceDate": "Date"})
+if len(sys.argv) > 1:
+    src = Path(sys.argv[1])
+else:
+    src = Path("raw/sama_pos.csv")
+    src.parent.mkdir(exist_ok=True)
+    urllib.request.urlretrieve(URL, src)
 
-# remove non-product lines (postage, bank charges, manual adjustments...) and bad prices
-non_product = ["POST", "D", "M", "DOT", "CRUK", "S", "B", "AMAZONFEE", "ADJUST", "ADJUST2", "TEST001", "TEST002"]
-df = df[~df["StockCode"].astype(str).str.upper().isin(non_product)]
-df = df[~df["StockCode"].astype(str).str.upper().str.startswith("BANK")]
-df = df[df["Price"] > 0]
-df["Description"] = df["Description"].fillna("").str.upper()
+raw = pd.read_csv(src, encoding="utf-8-sig")
+raw.columns = ["Date", "Measure", "Sector", "City", "Value"]
 
-# invoices starting with C are cancellations/returns
-df["Is_Return"] = df["Invoice"].astype(str).str.startswith("C")
-df["Revenue"] = df["Quantity"] * df["Price"]  # negative for returns
+# the file mixes four measures in one column. I only keep the two absolute ones,
+# the "Change %" rows are just growth rates that I can calculate myself
+raw = raw[raw["Measure"].isin(["Value of Transactions (In Thousand SAR)",
+                               "Number of Transactions (In Thousand)"])]
 
-# the dataset has no category column, so I made simple product groups from keywords in the description
+# sectors and cities are never crossed in this file: the sector rows all have City = "Total",
+# and the city rows all have Sector = "Total". So I keep the sector side (national level)
+raw = raw[(raw["City"] == "Total") & (raw["Sector"] != "Total")]
+
+df = raw.pivot_table(index=["Date", "Sector"], columns="Measure", values="Value", aggfunc="sum").reset_index()
+df.columns.name = None
+df = df.rename(columns={"Value of Transactions (In Thousand SAR)": "Sales_k",
+                        "Number of Transactions (In Thousand)": "Transactions_k"})
+df = df.dropna()
+df = df[(df["Sales_k"] > 0) & (df["Transactions_k"] > 0)]
+df["Date"] = pd.to_datetime(df["Date"])  # first day of the week (Sunday)
+
+# friendlier units: SAR billions and millions of transactions
+df["Sales_bn"] = (df["Sales_k"] / 1e6).round(4)
+df["Transactions_m"] = (df["Transactions_k"] / 1e3).round(4)
+
+# the data has no category column above sector, so I grouped the 17 sectors myself
 groups = {
-    "Lighting & Candles": ["LIGHT", "CANDLE", "LANTERN", "LAMP", "T-LIGHT", "TEALIGHT"],
-    "Kitchen & Dining": ["MUG", "CUP", "PLATE", "BOWL", "JAR", "TEA", "CAKE", "SPOON", "KITCHEN", "BAKING", "TEAPOT", "CUTLERY", "GLASS"],
-    "Bags & Storage": ["BAG", "BOX", "BASKET", "TIN", "STORAGE", "CASE", "HOLDER"],
-    "Gifts, Cards & Party": ["CARD", "WRAP", "PARTY", "GIFT", "CHRISTMAS", "BIRTHDAY", "RIBBON", "BALLOON", "PAPER"],
-    "Home Decor": ["HEART", "FRAME", "CLOCK", "SIGN", "DECORATION", "CUSHION", "VINTAGE", "DOORMAT", "HANGING", "METAL", "WOODEN", "MIRROR"],
+    "Essentials": ["Beverage and Food", "Health", "Gas Stations", "Public Utilities",
+                   "Telecommunication", "Education", "Transportation"],
+    "Dining & Leisure": ["Restaurants & Café", "Clothing and Footwear", "Recreation and Culture",
+                         "Jewelry", "Hotels"],
+    "Home & Electronics": ["Furniture", "Electronic & Electric Devices", "Construction & Building Materials"],
+    "Other": ["Miscellaneous Goods and Services", "Other"],
 }
+lookup = {s: g for g, items in groups.items() for s in items}
+df["Sector_Group"] = df["Sector"].map(lookup)
+assert df["Sector_Group"].notna().all(), "a sector is missing from my groups"
+df["Quarter"] = "Q" + df["Date"].dt.quarter.astype(str)
 
-
-def group_of(desc: str) -> str:
-    for name, words in groups.items():
-        if any(w in desc for w in words):
-            return name
-    return "Other"
-
-
-lookup = {d: group_of(d) for d in df["Description"].unique()}
-df["Product_Group"] = df["Description"].map(lookup)
-df["Customer_Type"] = df["Customer_ID"].notna().map({True: "Registered", False: "Guest"})
-df["Customer_ID"] = df["Customer_ID"].astype("Int64")
-df["Date"] = df["Date"].dt.floor("D")
-
-# one row per invoice and product group keeps the file small but still lets me count orders
-out = (df.groupby(["Invoice", "Date", "Country", "Customer_ID", "Customer_Type", "Is_Return", "Product_Group"],
-                  dropna=False)
-         .agg(Quantity=("Quantity", "sum"), Revenue=("Revenue", "sum"), Lines=("StockCode", "count"))
-         .reset_index())
-out["Revenue"] = out["Revenue"].round(2)
+out = df[["Date", "Sector", "Sector_Group", "Quarter", "Sales_bn", "Transactions_m"]]
+out = out.sort_values(["Date", "Sector"])
 Path("data").mkdir(exist_ok=True)
-out.to_csv("data/online_retail_clean.csv", index=False)
-print(out.shape, out["Date"].min(), out["Date"].max())
+out.to_csv("data/sama_pos_clean.csv", index=False)
+print(out.shape, out["Date"].min().date(), out["Date"].max().date(), out["Sector"].nunique(), "sectors")
