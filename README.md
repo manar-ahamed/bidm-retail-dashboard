@@ -2,7 +2,7 @@
 
 My Assignment 3 for Business Intelligence & Data Mining: an interactive executive dashboard built with Streamlit and Plotly.
 
-**Live app:** _add your Streamlit Community Cloud URL here after deploying_
+**Live app:** https://bidm-retail-dashboard.streamlit.app/
 
 ![Dashboard overview](docs/dashboard-overview.png)
 
